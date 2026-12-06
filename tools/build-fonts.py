@@ -82,8 +82,9 @@ def set_glyph(font, name, path, advance, dx=0):
 TRIPLE_TAGIN = 'שעטנזגצץן'
 SINGLE_TAG = 'בדקחיה'
 # tagin, in thousandths of the letter height: heights above the head line, ball diameter, stem width, spacing at the foot;
-# lean: sideways shift per unit of height (the siddur's outer tagin fan out by about 7°)
-TAG = dict(mid=470, outer=350, single=300, ball=95, stem=42, spread=95, lean=0.13)
+# lean: sideways shift per unit of height. The siddur's outer tagin fan out by about 7° (0.13), but the
+# custom is upright tagin (מאמר מרדכי, הלכות סת״ם פרק י), which the user chose: 0.
+TAG = dict(mid=470, outer=350, single=300, ball=95, stem=42, spread=115, lean=0.0)
 
 
 def surface(p, x, bt):
@@ -112,8 +113,8 @@ def tag(x, height, bt, base_y, lean=0.0):
 def add_tagin(p, ch, bt, x):
     """Tagin as the siddur prints them: thin straight stems with a small round ball, standing on the
     head's own (possibly sloping) surface. A cluster of three is centred on its head block, the middle
-    one upright and taller, the outer two leaning a little outwards; a single tag stands where the
-    siddur printed it, leaning a little to the left."""
+    one taller; a single tag stands where the siddur printed it. All upright unless TAG['lean'] is set
+    (then the outer two lean outwards and a single tag to the left)."""
     u = bt / 1000
     if ch in SINGLE_TAG:
         tags = [(x, TAG['single'], -TAG['lean'])]
