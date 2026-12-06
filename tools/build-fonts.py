@@ -292,10 +292,11 @@ def frank_anchors(F):
     return out
 
 
-def add_nikud(T, F, cap=False, mark_scale=1.0, mark_drop=0.0):
+def add_nikud(T, F, cap=False, mark_scale=1.0, mark_drop=0.0, sin_beside=False):
     """`cap`: measure letters only up to the head line, so marks ignore the tagin (traced letters).
     `mark_scale`: size of the vowels and dots relative to Frank's (the siddur's are small and light);
-    `mark_drop`: extra gap between a letter and the vowels under it, as a fraction of the letter height."""
+    `mark_drop`: extra gap between a letter and the vowels under it, as a fraction of the letter height;
+    `sin_beside`: the sin dot stands to the left of the tagin on ש's left head, not among them."""
     fcmap, tcmap = F.getBestCmap(), T.getBestCmap()
     lookups = frank_anchors(F)
     body_top = bounds(T, tcmap[ord('כ')])[3]
@@ -453,7 +454,10 @@ def add_nikud(T, F, cap=False, mark_scale=1.0, mark_drop=0.0):
             top = tbox[3]
             w, h = tbox[2] - tbox[0], top - tbox[1]
             x = tbox[2] - 0.12 * w if side else tbox[0] + 0.12 * w
-            fea.append(f'    pos base [{tname}] <anchor {round(x)} {round(top + 0.06 * h)}> mark @D{cp:X};')
+            y = top + 0.06 * h
+            if sin_beside and not side:
+                x, y = tbox[0] - 0.08 * h, top + 0.2 * h
+            fea.append(f'    pos base [{tname}] <anchor {round(x)} {round(y)}> mark @D{cp:X};')
             base_names.add(tname)
         fea.append(f'  }} D{cp:X};')
     if missing:
@@ -559,7 +563,7 @@ if __name__ == '__main__':
 
     T = TTFont(culmus / 'StamAshkenazCLM.ttf')        # metrics donor; every letter is replaced
     traced_letters(T, Path(__file__).parent / 'trace' / 'glyphs.json')
-    add_nikud(T, F, cap=True, mark_scale=0.65, mark_drop=0.07); add_he_pieces(T)
+    add_nikud(T, F, cap=True, mark_scale=0.65, mark_drop=0.07, sin_beside=True); add_he_pieces(T)
     save(T, 'StamSiddur-nikud.woff2', 'Stam Siddur Nikud')
     if siddur_only:
         sys.exit()
