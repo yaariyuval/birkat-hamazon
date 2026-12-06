@@ -2,11 +2,12 @@
 
 For each letter in picks.json: take its ink component(s) from the photo (plus legs that print as
 separate pieces, e.g. ה), measure the line's baseline and letter-body height from the neighbouring
-letters, upsample 4x, threshold and vectorise with potrace. Coordinates are written in units where
+letters, upsample 4x, threshold and take the outline, putting back the sharp corners that printing
+rounded off (see sharpen). Coordinates are written in units where
 the baseline is y=0 and the letter body (top line to baseline) is 1000 high. The printed tagin are
 separated from the letters: the build redraws them crisply at `tag_x` (they print too thin to trace).
 
-Usage: python trace.py <photo-dir> [sheet.png]      (needs numpy, scikit-image, pillow, potracer)
+Usage: python trace.py <photo-dir> [sheet.png]      (needs numpy, scipy, scikit-image, pillow)
 """
 import json, sys
 from pathlib import Path
@@ -15,7 +16,6 @@ from PIL import Image, ImageDraw
 from skimage.filters import threshold_sauvola, threshold_otsu
 from skimage.measure import label, regionprops
 from scipy.ndimage import binary_dilation
-import potrace
 
 HERE = Path(__file__).parent
 UP = 4
@@ -178,27 +178,120 @@ def straighten_top(ink, xa, xb, top, body):
         line = int(round(k * x + c))
         out[:line, x] = False
         out[line:max(line, y) + 1, x] = True        # (fill small dents too)
+    for x in range(int(xs[0]), int(xs[-1]) + 1):     # stubs of the printed stems standing above the edge
+        out[:max(0, int(round(k * x + c))), x] = False
+    return out
+
+
+CORNER_DEG = 45          # a turn sharper than this, measured over a twentieth of the letter height, is a corner
+
+
+def _line(pts):
+    """Least-squares line through points: (a point on it, its unit direction)."""
+    c = pts.mean(axis=0)
+    return c, np.linalg.svd(pts - c)[2][0]
+
+
+def _meet(l1, l2):
+    (p1, d1), (p2, d2) = l1, l2
+    den = d1[0] * d2[1] - d1[1] * d2[0]
+    if abs(den) < 0.25:                              # nearly parallel edges: no clean meeting point
+        return None
+    s = ((p2[0] - p1[0]) * d2[1] - (p2[1] - p1[1]) * d2[0]) / den
+    return p1 + s * d1
+
+
+def _spline(seq, closed=False):
+    """Catmull-Rom through seq as cubic Béziers: [(c1, c2, end), …]."""
+    n = len(seq)
+    def tan(i):
+        if closed:
+            return (seq[(i + 1) % n] - seq[i - 1]) / 2
+        if i == 0:
+            return seq[1] - seq[0]
+        if i == n - 1:
+            return seq[-1] - seq[-2]
+        return (seq[i + 1] - seq[i - 1]) / 2
+    out = []
+    for i in range(n if closed else n - 1):
+        j = (i + 1) % n
+        out.append((seq[i] + tan(i) / 3, seq[j] - tan(j) / 3, seq[j]))
+    return out
+
+
+def sharpen(P, body_px):
+    """One closed outline (points 1 px apart) → segments with the corners the printing rounded off put
+    back: each corner becomes the point where its two straight edges meet; what lies between two
+    corners is a straight line, or a smooth curve where the outline really bends.
+    Returns [('M', p), ('L', p) | ('C', c1, c2, p), …]."""
+    from scipy.ndimage import maximum_filter1d
+    from skimage.measure import approximate_polygon
+    N = len(P)
+    D = max(4, int(0.05 * body_px))
+    tol = 0.012 * body_px
+    if N < 6 * D:                                    # a small piece: just smooth it
+        seq = approximate_polygon(np.vstack([P, P[:1]]), tol)[:-1]
+        return [('M', seq[0])] + [('C', *c) for c in _spline(list(seq), closed=True)] if len(seq) > 2 else []
+    v1, v2 = P - np.roll(P, D, axis=0), np.roll(P, -D, axis=0) - P
+    ang = np.abs(np.degrees(np.arctan2(v1[:, 0] * v2[:, 1] - v1[:, 1] * v2[:, 0], (v1 * v2).sum(axis=1))))
+    W = max(2, int(0.6 * D))
+    peak = (ang > CORNER_DEG) & (ang == maximum_filter1d(ang, 2 * W + 1, mode='wrap'))
+    idx = [i for i in np.nonzero(peak)[0] if not peak[i - 1]]
+    corners = [c for k, c in enumerate(idx) if k == 0 or c - idx[k - 1] > W]
+    if len(corners) > 1 and corners[0] + N - corners[-1] <= W:
+        corners.pop()
+    if not corners:
+        seq = approximate_polygon(np.vstack([P, P[:1]]), tol)[:-1]
+        return [('M', seq[0])] + [('C', *c) for c in _spline(list(seq), closed=True)]
+    K = len(corners)
+    gap = [(corners[(k + 1) % K] - corners[k]) % N or N for k in range(K)]      # to the next corner
+    verts = []
+    for k, c in enumerate(corners):
+        lines = []
+        for g, sign in ((gap[k - 1], -1), (gap[k], 1)):
+            near, far = min(int(0.7 * D), g // 2), min(int(1.8 * D), g // 2)
+            if far - near < 3:
+                lines = None
+                break
+            lines.append(_line(P[[(c + sign * j) % N for j in range(near, far + 1)]]))
+        v = _meet(*lines) if lines else None
+        verts.append(v if v is not None and np.hypot(*(v - P[c])) < 1.5 * D else P[c].astype(float))
+    out = [('M', verts[0])]
+    for k, c in enumerate(corners):
+        m = min(int(0.7 * D), gap[k] // 2)
+        inner = P[[(c + j) % N for j in range(m, gap[k] - m + 1)]]
+        mid = list(approximate_polygon(inner, tol)[1:-1]) if len(inner) > 2 else []
+        end = verts[(k + 1) % K]
+        if not mid:
+            out.append(('L', end))
+        else:
+            out += [('C', *c3) for c3 in _spline([verts[k], *mid, end])]
     return out
 
 
 def vectorise(ink, origin, base, body):
-    """potrace → contours in body units (y up, baseline 0, body height 1000)."""
+    """Outlines in body units (y up, baseline 0, body height 1000), corners restored (see sharpen)."""
+    from skimage.measure import find_contours
     X0, Y0 = origin
     s = 1000 / (body * UP)
     def P(pt):
-        x, y = (pt.x, pt.y) if hasattr(pt, "x") else pt
-        return [round(x * s, 1), round((base - Y0) * 1000 / body - y * s, 1)]
-    paths = potrace.Bitmap(~ink).trace(                  # potracer fills the False pixels
-        turdsize=300, alphamax=1.1, opticurve=True, opttolerance=0.8)
+        return [round(float(pt[0]) * s, 1), round((base - Y0) * 1000 / body - float(pt[1]) * s, 1)]
     out = []
-    for curve in paths:
-        segs = [['M', P(curve.start_point)]]
-        for sg in curve.segments:
-            if sg.is_corner:
-                segs.append(['L', P(sg.c)]); segs.append(['L', P(sg.end_point)])
-            else:
-                segs.append(['C', P(sg.c1), P(sg.c2), P(sg.end_point)])
-        out.append(segs)
+    for c in find_contours(np.pad(ink, 2).astype(float), 0.5):
+        xy = c[:-1, ::-1] - 2                         # (x, y) px of the crop; closed, so drop the repeat
+        if len(xy) < 8:
+            continue
+        area = 0.5 * abs(np.dot(xy[:, 0], np.roll(xy[:, 1], 1)) - np.dot(xy[:, 1], np.roll(xy[:, 0], 1)))
+        if area < 300:                               # specks of paper grain
+            continue
+        step = np.hypot(*np.diff(np.vstack([xy, xy[:1]]), axis=0).T)
+        at = np.concatenate([[0], np.cumsum(step)])
+        u = np.arange(0, at[-1], 1.0)                # resample 1 px apart along the outline
+        closed = np.vstack([xy, xy[:1]])
+        pts = np.stack([np.interp(u, at, closed[:, 0]), np.interp(u, at, closed[:, 1])], axis=1)
+        segs = [[sg[0], *[P(q) for q in sg[1:]]] for sg in sharpen(pts, body * UP)]
+        if segs:
+            out.append(segs)
     return out
 
 
