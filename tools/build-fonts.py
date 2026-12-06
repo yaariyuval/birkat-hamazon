@@ -110,19 +110,26 @@ def tag(x, height, bt, base_y, lean=0.0):
     return op(stem, circle(tx, cy, r), pathops.PathOp.UNION)
 
 
+# Where a single tag stands along the letter's roof, from its left end (0) to its right end (1): in the
+# middle of the roof and not at its edge (מאמר מרדכי, הלכות סת״ם פרק י), measured on that chapter's
+# illustration — a little left of the middle on ד and ה, on the left head of ח.
+SINGLE_AT = {'ב': 0.45, 'ד': 0.35, 'ק': 0.40, 'ח': 0.20, 'י': 0.55, 'ה': 0.42}
+
+
 def add_tagin(p, ch, bt, x):
-    """Tagin as the siddur prints them: thin straight stems with a small round ball, standing on the
-    head's own (possibly sloping) surface. A cluster of three is centred on its head block, the middle
-    one taller; a single tag stands where the siddur printed it. All upright unless TAG['lean'] is set
-    (then the outer two lean outwards and a single tag to the left)."""
+    """Tagin: thin straight stems with a small round ball, standing on the head's own (possibly
+    sloping) surface. A cluster of three is centred on its head block, the middle one taller; a single
+    tag stands at SINGLE_AT along the roof. All upright unless TAG['lean'] is set (then the outer two
+    lean outwards and a single tag to the left). `x`: where the siddur printed the tagin."""
     u = bt / 1000
+    band = op(p, rect(x - 900 * u, bt - 60 * u, x + 900 * u, bt - 20 * u), pathops.PathOp.INTERSECTION)
+    head = next((c.bounds for c in components(band) if c.bounds[0] - 5 <= x <= c.bounds[2] + 5), None)
     if ch in SINGLE_TAG:
+        if head:
+            x = head[0] + SINGLE_AT[ch] * (head[2] - head[0])
         tags = [(x, TAG['single'], -TAG['lean'])]
     else:
-        # fit the cluster onto the head block it stands on
-        band = op(p, rect(x - 400 * u, bt - 60 * u, x + 400 * u, bt - 20 * u), pathops.PathOp.INTERSECTION)
-        head = next((c.bounds for c in components(band) if c.bounds[0] - 5 <= x <= c.bounds[2] + 5), None)
-        sp = TAG['spread'] * u
+        sp = TAG['spread'] * u                       # fit the cluster onto the head block it stands on
         if head:
             x = (head[0] + head[2]) / 2
             sp = min(sp, 0.5 * (head[2] - head[0]) - 0.3 * TAG['ball'] * u)
