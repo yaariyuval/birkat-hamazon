@@ -81,8 +81,9 @@ def set_glyph(font, name, path, advance, dx=0):
 # תגים: three on שעטנ"ז ג"ץ (and ן), one on בדק חי"ה, none on מלאכת סופר.
 TRIPLE_TAGIN = 'שעטנזגצץן'
 SINGLE_TAG = 'בדקחיה'
-# tagin, in thousandths of the letter height: heights above the head line, ball diameter, stem width, spacing
-TAG = dict(mid=470, outer=350, single=300, ball=95, stem=42, spread=115)
+# tagin, in thousandths of the letter height: heights above the head line, ball diameter, stem width, spacing at the foot;
+# lean: sideways shift per unit of height (the siddur's outer tagin fan out by about 7°)
+TAG = dict(mid=470, outer=350, single=300, ball=95, stem=42, spread=95, lean=0.13)
 
 
 def surface(p, x, bt):
@@ -92,23 +93,30 @@ def surface(p, x, bt):
     return col.bounds[3] if col.bounds else bt
 
 
-def tag(x, height, bt, base_y):
-    """One tag: a thin straight stem from inside the head (below `base_y`) up to a round ball."""
+def tag(x, height, bt, base_y, lean=0.0):
+    """One tag: a thin straight stem from inside the head (below `base_y`) up to a round ball.
+    `lean`: how far the top stands to the right of the foot, per unit of height (negative: to the left)."""
     u = bt / 1000
     r = TAG['ball'] * u / 2
     cy = bt + height * u - r
     w = TAG['stem'] * u / 2
-    stem = rect(x - w, base_y - 40 * u, x + w, cy)
-    return op(stem, circle(x, cy, r), pathops.PathOp.UNION)
+    tx = x + lean * (cy - base_y)
+    stem = pathops.Path()
+    pen = stem.getPen()
+    pen.moveTo((x - w, base_y - 40 * u)); pen.lineTo((x + w, base_y - 40 * u))
+    pen.lineTo((x + w, base_y)); pen.lineTo((tx + w, cy)); pen.lineTo((tx - w, cy)); pen.lineTo((x - w, base_y))
+    pen.closePath()
+    return op(stem, circle(tx, cy, r), pathops.PathOp.UNION)
 
 
 def add_tagin(p, ch, bt, x):
-    """Tagin as the siddur prints them: thin, straight, upright stems with a small round ball, standing
-    on the head's own (possibly sloping) surface. A cluster of three is centred on its head block, the
-    middle one taller; a single tag stands where the siddur printed it."""
+    """Tagin as the siddur prints them: thin straight stems with a small round ball, standing on the
+    head's own (possibly sloping) surface. A cluster of three is centred on its head block, the middle
+    one upright and taller, the outer two leaning a little outwards; a single tag stands where the
+    siddur printed it, leaning a little to the left."""
     u = bt / 1000
     if ch in SINGLE_TAG:
-        tags = [(x, TAG['single'])]
+        tags = [(x, TAG['single'], -TAG['lean'])]
     else:
         # fit the cluster onto the head block it stands on
         band = op(p, rect(x - 400 * u, bt - 60 * u, x + 400 * u, bt - 20 * u), pathops.PathOp.INTERSECTION)
@@ -117,11 +125,11 @@ def add_tagin(p, ch, bt, x):
         if head:
             x = (head[0] + head[2]) / 2
             sp = min(sp, 0.5 * (head[2] - head[0]) - 0.3 * TAG['ball'] * u)
-        tags = [(x - sp, TAG['outer']), (x, TAG['mid']), (x + sp, TAG['outer'])]
-    for sx, height in tags:
+        tags = [(x - sp, TAG['outer'], -TAG['lean']), (x, TAG['mid'], 0), (x + sp, TAG['outer'], TAG['lean'])]
+    for sx, height, lean in tags:
         surf = surface(p, sx, bt)
         surf = surf if surf > bt - 150 * u else bt   # (off the head: keep to the head line)
-        p = op(p, tag(sx, height, bt, surf), pathops.PathOp.UNION)
+        p = op(p, tag(sx, height, bt, surf, lean), pathops.PathOp.UNION)
     return p
 
 

@@ -26,6 +26,12 @@ export const CORRECTIONS = [
   ['אֶת הָחֹֽדֶשׁ', 'אֶת הַחֹֽדֶשׁ'],
   ['יַגִּיעֵנוּ', 'יַגִּיעֵֽנוּ'],
 ];
+// Where the user's siddur brackets a word (said by some), the app follows it.
+const SIDDUR = [
+  ['וְעַל הַכֹּל יְהֹוָה', '(וְ)עַל הַכֹּל יְהֹוָה'],
+  ['לָעַד הָאֵל אָבִֽינוּ', '(לָעַד) הָאֵל אָבִֽינוּ'],
+];
+CORRECTIONS.push(...SIDDUR);
 for (const [a, b] of CORRECTIONS) { if (!src.includes(a)) console.log('correction not found in source:', a); src = src.split(a).join(b); }
 // the siddur's לשם יחוד (transcribed from the user's photo)
 src += ' ' + readFileSync(new URL('../sources/siddur-lshem-yichud.txt', import.meta.url), 'utf8').replace(/^#.*$/gm, '').replace(/\s+/g, ' ');
