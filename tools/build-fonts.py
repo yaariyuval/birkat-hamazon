@@ -7,7 +7,7 @@
 3. Every font gets three private-use pieces of ה for the siddur's stretched ה in שם הוי"ה:
    U+E000 right part (roof + stem), U+E001 left end (roof end + leg), U+E002 a 3-em roof bar.
 
-Usage:  python tools/build-fonts.py <culmus-dir> <SchwarzStamAri.ttf>
+Usage:  python tools/build-fonts.py <culmus-dir> <SchwarzStamAri.ttf> [--siddur-only]
 Needs fonttools, skia-pathops and brotli (tools/requirements.txt). Writes fonts/*.woff2.
 """
 import sys, unicodedata
@@ -81,9 +81,8 @@ def set_glyph(font, name, path, advance, dx=0):
 # תגים: three on שעטנ"ז ג"ץ (and ן), one on בדק חי"ה, none on מלאכת סופר.
 TRIPLE_TAGIN = 'שעטנזגצץן'
 SINGLE_TAG = 'בדקחיה'
-# Proportions measured on the traced letters (letter body = 1000): ball tops 470 (middle) and 320
-# (outer; single 300) above the head line, balls 145 across, thin straight parallel stems 150 apart.
-TAG = dict(mid=490, outer=380, single=270, ball=165, stem=32, spread=155)
+# tagin, in thousandths of the letter height: heights above the head line, ball diameter, stem width, spacing
+TAG = dict(mid=470, outer=350, single=300, ball=95, stem=42, spread=115)
 
 
 def surface(p, x, bt):
@@ -103,58 +102,26 @@ def tag(x, height, bt, base_y):
     return op(stem, circle(x, cy, r), pathops.PathOp.UNION)
 
 
-ARI_TAGS = None                                      # set in __main__: tagin shapes taken from the Ari font
-
-
-def ari_tag_shapes(ari_path):
-    """The Ari font's tagin, which the user finds the most faithful: the cluster of three from its ז and
-    the single tag from its ב, each as separate stems, in units of its letter body (x from the
-    cluster's centre, y from the head line)."""
-    A = TTFont(ari_path)
-    cm = A.getBestCmap()
-    abt = bounds(A, cm[ord('כ')])[3]
-    out = {}
-    for key, ch in (('triple', 'ז'), ('single', 'ב')):
-        g = glyph_path(A, cm[ord(ch)])
-        x0, y0, x1, y1 = g.bounds
-        cut = abt + 0.03 * abt
-        above = op(g, rect(x0 - 10, cut, x1 + 10, y1 + 10), pathops.PathOp.INTERSECTION)
-        stems = sorted(components(above), key=lambda c: c.bounds[0])
-        if key == 'single':                          # the tag, not the roof's curled-up corners
-            stems = [max(stems, key=lambda c: c.bounds[3])]
-        cx = (min(c.bounds[0] for c in stems) + max(c.bounds[2] for c in stems)) / 2
-        norm = []
-        for c in stems:
-            q = pathops.Path()
-            c.draw(TransformPen(q.getPen(), (1000 / abt, 0, 0, 1000 / abt, -cx * 1000 / abt, -abt * 1000 / abt)))
-            norm.append(q)
-        out[key] = norm
-    return out
-
-
 def add_tagin(p, ch, bt, x):
-    """Tagin on the traced letter, shaped like the Ari font's: straight stems centred on the head block,
-    each standing on the head's own (possibly sloping) surface."""
+    """Tagin as the siddur prints them: thin, straight, upright stems with a small round ball, standing
+    on the head's own (possibly sloping) surface. A cluster of three is centred on its head block, the
+    middle one taller; a single tag stands where the siddur printed it."""
     u = bt / 1000
-    stems = ARI_TAGS['single' if ch in SINGLE_TAG else 'triple']
-    # fit the cluster onto the head block it stands on (the siddur's heads are narrower than Ari's)
-    band = op(p, rect(x - 400 * u, bt - 60 * u, x + 400 * u, bt - 20 * u), pathops.PathOp.INTERSECTION)
-    head = next((c.bounds for c in components(band) if c.bounds[0] - 5 <= x <= c.bounds[2] + 5), None)
-    spread = 1.0
-    if head and len(stems) > 1:
-        cw = (stems[-1].bounds[2] - stems[0].bounds[0]) * u
-        spread = min(1.0, 0.95 * (head[2] - head[0]) / cw)
-    for st in stems:
-        c0 = (st.bounds[0] + st.bounds[2]) / 2 * u
-        sx = x + c0 * spread
+    if ch in SINGLE_TAG:
+        tags = [(x, TAG['single'])]
+    else:
+        # fit the cluster onto the head block it stands on
+        band = op(p, rect(x - 400 * u, bt - 60 * u, x + 400 * u, bt - 20 * u), pathops.PathOp.INTERSECTION)
+        head = next((c.bounds for c in components(band) if c.bounds[0] - 5 <= x <= c.bounds[2] + 5), None)
+        sp = TAG['spread'] * u
+        if head:
+            x = (head[0] + head[2]) / 2
+            sp = min(sp, 0.5 * (head[2] - head[0]) - 0.3 * TAG['ball'] * u)
+        tags = [(x - sp, TAG['outer']), (x, TAG['mid']), (x + sp, TAG['outer'])]
+    for sx, height in tags:
         surf = surface(p, sx, bt)
         surf = surf if surf > bt - 150 * u else bt   # (off the head: keep to the head line)
-        q = pathops.Path()
-        st.draw(TransformPen(q.getPen(), (u, 0, 0, u, sx - c0, surf)))
-        b0 = q.bounds
-        base = op(q, rect(b0[0] - 10, b0[1] - 10, b0[2] + 10, b0[1] + 25 * u), pathops.PathOp.INTERSECTION).bounds
-        foot = rect(base[0], surf - 40 * u, base[2], b0[1] + 2)   # the stem reaches down into the head
-        p = op(op(p, q, pathops.PathOp.UNION), foot, pathops.PathOp.UNION)
+        p = op(p, tag(sx, height, bt, surf), pathops.PathOp.UNION)
     return p
 
 
@@ -325,8 +292,10 @@ def frank_anchors(F):
     return out
 
 
-def add_nikud(T, F, cap=False):
-    """`cap`: measure letters only up to the head line, so marks ignore the tagin (traced letters)."""
+def add_nikud(T, F, cap=False, mark_scale=1.0, mark_drop=0.0):
+    """`cap`: measure letters only up to the head line, so marks ignore the tagin (traced letters).
+    `mark_scale`: size of the vowels and dots relative to Frank's (the siddur's are small and light);
+    `mark_drop`: extra gap between a letter and the vowels under it, as a fraction of the letter height."""
     fcmap, tcmap = F.getBestCmap(), T.getBestCmap()
     lookups = frank_anchors(F)
     body_top = bounds(T, tcmap[ord('כ')])[3]
@@ -354,14 +323,16 @@ def add_nikud(T, F, cap=False):
 
     fgs = F.getGlyphSet()
 
-    def copy(cp, advance):
+    ms = s * mark_scale
+
+    def copy(cp, advance, k=s):
         name = tcmap.get(cp) or f'uni{cp:04X}'
         p = pathops.Path()
-        fgs[fcmap[cp]].draw(TransformPen(p.getPen(), (s, 0, 0, s, 0, 0)))
+        fgs[fcmap[cp]].draw(TransformPen(p.getPen(), (k, 0, 0, k, 0, 0)))
         set_glyph(T, name, p, advance)
         return name
 
-    mark_names = {cp: copy(cp, 0) for cp in MARKS}
+    mark_names = {cp: copy(cp, 0, ms) for cp in MARKS}
     spacing = {}
     for cp in SPACING:                               # maqaf, geresh, gershayim, sof pasuq
         name = tcmap.get(cp)
@@ -390,13 +361,13 @@ def add_nikud(T, F, cap=False):
         if cp == 0x05BC:
             continue
         mx, my = lookups[i]['marks'][fcmap[cp]]
-        fea.append(f'markClass [{mark_names[cp]}] <anchor {round(mx * s)} {round(my * s)}> @M{i};')
+        fea.append(f'markClass [{mark_names[cp]}] <anchor {round(mx * ms)} {round(my * ms)}> @M{i};')
     # dagesh: anchored at the dot's centre; letters with an open counter get it at the counter's centre,
     # the rest (ו ז י נ …) keep Frank's position shifted to the new mark anchor
     db = bounds(T, mark_names[0x05BC])
     dc = ((db[0] + db[2]) / 2, (db[1] + db[3]) / 2)
     di = mark_lookup.pop(0x05BC)
-    dmx, dmy = (v * s for v in lookups[di]['marks'][fcmap[0x05BC]])
+    dmx, dmy = (v * ms for v in lookups[di]['marks'][fcmap[0x05BC]])
     fea.append(f'markClass [{mark_names[0x05BC]}] <anchor {round(dc[0])} {round(dc[1])}> @DAGESH;')
     base_names = set()
     missing = []
@@ -431,10 +402,12 @@ def add_nikud(T, F, cap=False):
                 missing.append(f'{chr(cp)}:{i}')
             else:
                 x, y = map_anchor(*lookups[i]['bases'][fname], bounds(F, fname), tbox)
+            if y < 0.1 * body_top:                        # a vowel under the letter
+                y = round(y - mark_drop * body_top)
             if tname in getattr(T, 'holam_at', {}) and i == mark_lookup.get(0x05B9):
                 # put the holam dot's centre at the requested point
                 hb = bounds(T, mark_names[0x05B9])
-                mx, my = (v * s for v in lookups[i]['marks'][fcmap[0x05B9]])
+                mx, my = (v * ms for v in lookups[i]['marks'][fcmap[0x05B9]])
                 px, py = T.holam_at[tname]
                 x, y = round(px - (hb[0] + hb[2]) / 2 + mx), round(py - (hb[1] + hb[3]) / 2 + my)
             fea.append(f'    pos base [{tname}] <anchor {x} {y}> mark @M{i};')
@@ -581,13 +554,15 @@ def save(T, name, family):
 
 if __name__ == '__main__':
     culmus, ari = Path(sys.argv[1]), sys.argv[2]
-    ARI_TAGS = ari_tag_shapes(ari)
+    siddur_only = '--siddur-only' in sys.argv
     F = TTFont(culmus / 'FrankRuehlCLM-Medium.otf')
 
     T = TTFont(culmus / 'StamAshkenazCLM.ttf')        # metrics donor; every letter is replaced
     traced_letters(T, Path(__file__).parent / 'trace' / 'glyphs.json')
-    add_nikud(T, F, cap=True); add_he_pieces(T)
+    add_nikud(T, F, cap=True, mark_scale=0.65, mark_drop=0.07); add_he_pieces(T)
     save(T, 'StamSiddur-nikud.woff2', 'Stam Siddur Nikud')
+    if siddur_only:
+        sys.exit()
 
     for src, out, family in ((culmus / 'StamSefaradCLM.ttf', 'StamSefarad-nikud.woff2', 'Stam Sefarad Nikud'),
                              (culmus / 'StamAshkenazCLM.ttf', 'StamAshkenaz-nikud.woff2', 'Stam Ashkenaz Nikud'),
