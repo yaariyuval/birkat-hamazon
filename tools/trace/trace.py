@@ -104,6 +104,9 @@ def own_metrics(ch, ink, origin, base, body):
     return Y0 + bot / UP, (bot - top) / UP
 
 
+# The siddur prints a thin upright stroke on the top-left corner of ף. It is one of מלאכ״ת סופ״ר, which
+# take no tagin, so the letter is cut off at its head line.
+NO_STROKE_ABOVE = set('ף')
 TRIPLE = set('שעטנזגצץן')
 SINGLE = set('בדקחיה')
 
@@ -304,6 +307,9 @@ def main():
         ink, origin, base, body = extract(g, lab, props, labels)
         base, body = own_metrics(ch, ink, origin, base, body)
         ink, tag_x = split_tagin(ch, ink, origin, base, body)
+        if ch in NO_STROKE_ABOVE:
+            ink = ink.copy()
+            ink[:max(0, int(round((base - body - origin[1]) * UP)))] = False
         glyphs[ch] = {'outline': vectorise(ink, origin, base, body)}
         if tag_x is not None:
             glyphs[ch]['tag_x'] = round(tag_x * 1000 / (body * UP), 1)   # same units as the outline
