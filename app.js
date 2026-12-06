@@ -1,4 +1,4 @@
-import { TEXT } from './text.js';
+import { TEXT as RAW } from './text.js';
 import { dayInfo, flags, halachicCivilDate, formatHebrew, MANUAL_DAYS } from './calendar.js';
 
 // ── persisted settings (per device; the page works without storage) ──
@@ -15,6 +15,12 @@ if (!S.fontV) { S.font = 'siddur'; S.fontV = 3; }            // move everyone to
 const save = () => { try { localStorage.setItem('bhm', JSON.stringify(S)); } catch {} };
 
 const $ = id => document.getElementById(id);
+
+// The siddur prints no meteg; under a patach it reads as a kamatz, so it is not shown.
+const noMeteg = x => typeof x === 'string' ? x.replace(/\u05BD/g, '')
+  : Array.isArray(x) ? x.map(noMeteg)
+  : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, noMeteg(v)])) : x;
+const TEXT = noMeteg(RAW);
 
 // ── the day ──
 function today() {
@@ -201,7 +207,7 @@ function render() {
       } else if (b.label && S.showAll) {
         const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = b.label; el.append(tag);
       }
-      for (const line of b.lines) el.append(renderLine(line, f));
+      b.lines.forEach((line, i) => { if (i) el.append(' '); el.append(renderLine(line, f)); });
     }
     if (!on) el.classList.add('off');
     root.append(el);
